@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Alojamientos para el viaje</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f3f6f5;--card:#fff;--ink:#152a30;--soft:#55696e;--line:#d5dfde;--lake:#0b6e86;--on:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0e191c;--card:#152529;--ink:#e4eeec;--soft:#9db2b5;--line:#29403f;--lake:#5cc3da;--on:#0e191c}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Source Sans 3",system-ui,sans-serif}
+header,main{max-width:1100px;margin:0 auto;padding:0 14px}
+h1{font:800 clamp(24px,5vw,36px)/1.15 "Bricolage Grotesque",system-ui,sans-serif;margin:20px 0 4px}
+.soft{color:var(--soft);font-size:14px}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}
+.filters label{display:block;font-weight:600;font-size:14px}
+.filters select,.filters input[type=number],.filters input[type=search],.filters input[type=range]{width:100%;font:inherit;margin-top:4px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:7px}
+.filters input[type=range]{padding:0;accent-color:var(--lake)}
+.check{display:flex!important;gap:8px;align-items:center;font-weight:400!important}
+fieldset{border:0;padding:0;margin:0}
+legend{font-weight:600;font-size:14px}
+button{font:inherit;cursor:pointer;border:1px solid var(--lake);color:var(--lake);background:none;border-radius:16px;padding:4px 12px}
+#map{height:min(55vh,480px);border-radius:10px;border:1px solid var(--line);z-index:0}
+#count{font-weight:600;margin:12px 0 0}
+ul{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+li{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px}
+li b{display:block;font:600 17px "Bricolage Grotesque",system-ui,sans-serif}
+.links{display:flex;flex-wrap:wrap;gap:7px;margin-top:8px}
+.links a,.links button{border:1px solid var(--line);border-radius:16px;padding:3px 11px;text-decoration:none;color:var(--lake);font-size:14px}
+.leaflet-popup-content a{margin-right:8px}
+</style>
+</head>
+<body>
+<header>
+<h1>Alojamientos para el viaje</h1>
+<p class="soft" id="source"></p>
+</header>
+<main>
+<div class="filters">
+  <div><label>Ciudad<select id="city"></select></label><label>Barrio<select id="hood"></select></label><label>Buscar por nombre<input type="search" id="q"></label></div>
+  <div>
+    <label>Radio desde el punto: <span id="radiusOut"></span><input type="range" id="radius" min="0" max="80" value="0" step="1"></label>
+    <p class="soft">Tocá el mapa para mover el punto.</p>
+    <button type="button" id="geo">Usar mi ubicación</button>
+  </div>
+  <fieldset>
+    <legend>No negociables</legend>
+    <label>Cuántos van<input type="number" id="people" min="0" inputmode="numeric" placeholder="cualquiera"></label>
+    <label>Dormitorios (mínimo)<input type="number" id="beds" min="0" inputmode="numeric" placeholder="cualquiera"></label>
+    <label>Baños (mínimo)<input type="number" id="baths" min="0" inputmode="numeric" placeholder="cualquiera"></label>
+  </fieldset>
+  <div>
+    <label>Distancia máxima al mar<select id="beach"><option value="0">Cualquiera</option><option value="200">200 m</option><option value="400">400 m</option><option value="600">600 m</option><option value="1000">1 km</option></select></label>
+    <label>Puntaje mínimo<select id="rating"><option value="0">Cualquiera</option><option value="4">4,0</option><option value="4.5">4,5</option><option value="4.8">4,8</option></select></label>
+    <label class="check"><input type="checkbox" id="wa">Con WhatsApp probable</label>
+    <label class="check"><input type="checkbox" id="unknown">Incluir los que no tienen el dato</label>
+  </div>
+  <fieldset>
+    <legend>Mostrar</legend>
+    <label class="check"><input type="checkbox" data-group="casa" checked>Casas y pensiones con contacto</label>
+    <label class="check"><input type="checkbox" data-group="portal">Solo por portal de reservas</label>
+    <label class="check"><input type="checkbox" data-group="hotel">Hoteles y hostels</label>
+  </fieldset>
+</div>
+<div id="map"></div>
+<p id="count" aria-live="polite"></p>
+<p class="soft" id="note"></p>
+<ul id="list"></ul>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const link = (u, t) => /^(https?:|tel:)/.test(u || '') ? `<a href="${esc(u)}" target="_blank" rel="noopener">${esc(t)}</a>` : '';
+const km = m => m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+const map = L.map('map');
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; OpenStreetMap'}).addTo(map);
+const pins = L.layerGroup().addTo(map);
+let cities = [], places = [], center, centerPin, circle, markers = [];
+
+function setCenter(latlng) {
+  center = L.latLng(latlng);
+  centerPin.setLatLng(center);
+  render();
+}
+const distance = p => p.lat == null ? null : map.distance(center, [p.lat, p.lon]);
+
+function contactLinks(p) {
+  const name = u => /instagram/.test(u) ? 'Instagram' : /facebook/.test(u) ? 'Facebook' : 'Web';
+  return link(p.maps, 'Google Maps') + (p.phone ? link('tel:' + p.phone, 'Llamar') : '') + link(p.whatsapp, 'WhatsApp') + p.links.map(u => link(u, name(u))).join('');
+}
+const facts = p => [
+  p.type, p.neighborhood,
+  p.rating ? `★ ${String(p.rating).replace('.', ',')}${p.reviews ? ` (${p.reviews})` : ''}` : 'Sin reseñas',
+  p.beach_m != null && `mar a ${km(p.beach_m)}`,
+  p.capacity && `${p.capacity} personas`, p.bedrooms && `${p.bedrooms} dorm.`
+].filter(Boolean).map(esc).join(' · ');
+
+function render() {
+  const q = $('q').value.trim().toLowerCase(), hood = $('hood').value;
+  const radius = +$('radius').value * 100, beach = +$('beach').value, rating = +$('rating').value;
+  const groups = [...document.querySelectorAll('[data-group]:checked')].map(i => i.dataset.group);
+  const keepUnknown = $('unknown').checked;
+  let missing = 0;
+  $('radiusOut').textContent = radius ? km(radius) : 'sin límite';
+  circle.setLatLng(center).setRadius(radius);
+  const found = places.filter(p => {
+    if (!groups.includes(p.group)) return false;
+    if (q && !p.name.toLowerCase().includes(q)) return false;
+    if (hood && p.neighborhood !== hood) return false;
+    if (radius && (p.lat == null || distance(p) > radius)) return false;
+    if (beach && (p.beach_m == null || p.beach_m > beach)) return false;
+    if (rating && (p.rating || 0) < rating) return false;
+    if ($('wa').checked && !p.whatsapp) return false;
+    let unknown = false;
+    for (const [value, field] of [[+$('people').value, 'capacity'], [+$('beds').value, 'bedrooms'], [+$('baths').value, 'bathrooms']]) {
+      if (!value) continue;
+      if (p[field] == null) unknown = true;
+      else if (p[field] < value) return false;
+    }
+    if (unknown && !keepUnknown) { missing++; return false; }
+    return true;
+  }).sort((a, b) => (distance(a) ?? 1e9) - (distance(b) ?? 1e9));
+
+  pins.clearLayers();
+  markers = found.map(p => p.lat == null ? null : L.circleMarker([p.lat, p.lon], {radius: 7, color: '#fff', weight: 2, fillColor: p.group === 'casa' ? '#0b6e86' : p.group === 'hotel' ? '#8a4b16' : '#6b6b6b', fillOpacity: 1})
+    .bindPopup(`<b>${esc(p.name)}</b><br>${facts(p)}<br>${contactLinks(p)}`).addTo(pins));
+  $('count').textContent = `${found.length} alojamientos`;
+  $('note').textContent = missing ? `${missing} quedaron afuera porque no sabemos su capacidad, dormitorios o baños. Marcá "Incluir los que no tienen el dato" para verlos y preguntarles.` : '';
+  $('list').innerHTML = found.map((p, i) => `<li><b>${esc(p.name)}</b><span class="soft">${facts(p)}${p.lat != null ? ` · a ${km(distance(p))} del punto` : ' · sin ubicación en el mapa'}</span><div class="links">${contactLinks(p)}${p.lat != null ? `<button type="button" data-i="${i}">Ver en el mapa</button>` : ''}</div></li>`).join('');
+}
+
+async function loadCity() {
+  const city = cities.find(c => c.id === $('city').value);
+  places = await (await fetch(city.file)).json();
+  $('source').textContent = `${city.name}. Datos de ${city.source}, al ${city.updated}.`;
+  const hoods = [...new Set(places.map(p => p.neighborhood).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
+  $('hood').innerHTML = '<option value="">Todos</option>' + hoods.map(h => `<option>${esc(h)}</option>`).join('');
+  const points = places.filter(p => p.lat != null).map(p => [p.lat, p.lon]);
+  map.fitBounds(points, {padding: [20, 20]});
+  center = L.latLng(city.center || L.latLngBounds(points).getCenter());
+  centerPin?.remove(); circle?.remove();
+  centerPin = L.marker(center, {draggable: true, title: 'Punto de referencia'}).addTo(map).on('dragend', e => setCenter(e.target.getLatLng()));
+  circle = L.circle(center, {radius: 0, color: '#0b6e86', weight: 1, fillOpacity: .07, interactive: false}).addTo(map);
+  render();
+}
+
+(async () => {
+  cities = await (await fetch('data/cities.json')).json();
+  $('city').innerHTML = cities.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  await loadCity();
+  $('city').onchange = loadCity;
+  document.querySelector('.filters').addEventListener('input', e => { if (e.target.id !== 'city') render(); });
+  map.on('click', e => setCenter(e.latlng));
+  $('geo').onclick = () => navigator.geolocation?.getCurrentPosition(
+    p => { setCenter([p.coords.latitude, p.coords.longitude]); map.panTo(center); },
+    () => { $('note').textContent = 'No se pudo obtener tu ubicación.'; });
+  $('list').onclick = e => {
+    const i = e.target.dataset?.i;
+    if (i == null) return;
+    $('map').scrollIntoView({behavior: 'smooth'});
+    map.setView(markers[i].getLatLng(), 16);
+    markers[i].openPopup();
+  };
+})().catch(() => { $('count').textContent = 'No se pudieron cargar los datos. Recargá la página.'; });
+</script>
+</body>
+</html>
